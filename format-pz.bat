@@ -1,20 +1,25 @@
 @echo off
-chcp 65001 >nul
 setlocal
+chcp 65001 >nul
 cd /d "%~dp0"
 
-set "INPUT_ARG="
-if not "%~1"=="" set "INPUT_ARG=--input=%~1"
+echo ========================================================
+echo   BSUIR STP Toolkit - Auto-format PZ (STP 01-2024)
+echo ========================================================
+echo.
 
-echo ========================================================
-echo   BSUIR STP Toolkit — Автооформление ПЗ (СТП 01-2024)
-echo ========================================================
-dotnet run --project "src\StpFormatter\StpFormatter.csproj" -c Release -- --config="project.json" %INPUT_ARG%
+if "%~1"=="" (
+    dotnet run --project "src\StpFormatter\StpFormatter.csproj" -c Release -- --config="project.json"
+) else (
+    dotnet run --project "src\StpFormatter\StpFormatter.csproj" -c Release -- --config="project.json" "--input=%~1"
+)
+
 if errorlevel 1 (
     echo.
-    echo [ОШИБКА] Не удалось оформить ПЗ. Проверьте сообщения выше.
+    echo [ERROR] Failed to format PZ. Check messages above.
 ) else (
     echo.
-    echo [ГОТОВО] Результат сохранён в папке output\
+    echo [DONE] Result saved in output\
 )
+echo.
 pause
