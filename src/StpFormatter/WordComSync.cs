@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 namespace StpFormatter;
@@ -24,14 +25,16 @@ public static class WordComSync
             string bmListJson = JsonSerializer.Serialize(bookmarks);
             string bmFile = Path.Combine(tempDir, "bookmarks.json");
             string resultFile = Path.Combine(tempDir, "pages.json");
-            string psRead = Path.Combine(tempDir, "read_pages.ps1");
+            string workDocx = Path.Combine(tempDir, "work_read.docx");
+            File.Copy(fullDocx, workDocx, overwrite: true);
             File.WriteAllText(bmFile, bmListJson, new UTF8Encoding(false));
 
-            // 1. Read exact bookmark pages & total pages without modifying fields
+            // 1. Read exact bookmark pages & total pages on a writable temp copy in wdPrintView (never Reading Mode!)
+            string psRead = Path.Combine(tempDir, "read_pages.ps1");
             File.WriteAllText(psRead, $$"""
                 $ErrorActionPreference = 'Stop'
                 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-                $docx = '{{EscapePs(fullDocx)}}'
+                $docx = '{{EscapePs(workDocx)}}'
                 $bmFile = '{{EscapePs(bmFile)}}'
                 $outFile = '{{EscapePs(resultFile)}}'
                 $bms = Get-Content -Raw -Encoding UTF8 $bmFile | ConvertFrom-Json
@@ -41,13 +44,35 @@ public static class WordComSync
                     $word = New-Object -ComObject Word.Application
                     $word.Visible = $false
                     $word.DisplayAlerts = 0
-                    $doc = $word.Documents.Open($docx, $false, $true)
+                    try { $word.Options.AllowReadingMode = $false } catch {}
+                    try { $word.Options.Pagination = $true } catch {}
+                    $doc = $word.Documents.Open($docx, $false, $false)
+                    try { $doc.ActiveWindow.View.Type = 3 } catch {} # wdPrintView
                     $doc.Repaginate()
                     $total = [int]$doc.ComputeStatistics(2)
                     $map = @{}
                     foreach ($bm in $bms) {
                         if ($doc.Bookmarks.Exists($bm)) {
                             $map[$bm] = [int]$doc.Bookmarks.Item($bm).Range.Information(3)
+                        }
+                    }
+                    # Fallback if Word stayed unpaginated (all bookmarks reporting page 1 while document has > 4 pages)
+                    $distinct = @($map.Values | Select-Object -Unique)
+                    if ($bms.Count -gt 1 -and $total -gt 4 -and $distinct.Count -eq 1 -and $distinct[0] -eq 1) {
+                        try {
+                            $word.Selection.EndKey(6) | Out-Null # wdStory
+                            $doc.ActiveWindow.ScrollIntoView($word.Selection.Range) | Out-Null
+                        } catch {}
+                        $doc.Repaginate()
+                        $total = [int]$doc.ComputeStatistics(2)
+                        foreach ($bm in $bms) {
+                            if ($doc.Bookmarks.Exists($bm)) {
+                                $pg = [int]$doc.Bookmarks.Item($bm).Range.Information(3)
+                                if ($pg -le 1) {
+                                    $pg = [int]$doc.Bookmarks.Item($bm).Range.Information(1)
+                                }
+                                $map[$bm] = $pg
+                            }
                         }
                     }
                     @{ totalPages = $total; pages = $map } | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 $outFile
@@ -70,17 +95,23 @@ public static class WordComSync
             foreach (var prop in parsed.RootElement.GetProperty("pages").EnumerateObject())
                 pageMap[prop.Name] = prop.Value.GetInt32().ToString();
 
+            var orderedPages = bookmarks.Where(pageMap.ContainsKey).Select(b => pageMap[b]).ToList();
+            if (orderedPages.Count > 0)
+                Console.WriteLine($"[StpFormatter] Страницы разделов: {string.Join(", ", orderedPages)}");
+
             // 2. Directly update cached <w:t> inside PAGEREF result runs (NEVER call Fields.Update!)
             PatchPageRefResults(fullDocx, pageMap);
 
-            // 3. Verify and export PDF
+            // 3. Verify and export PDF using a fresh writable temp copy in wdPrintView
+            string verifyDocx = Path.Combine(tempDir, "work_verify.docx");
+            File.Copy(fullDocx, verifyDocx, overwrite: true);
             string verifyFile = Path.Combine(tempDir, "verify.json");
             string psExport = Path.Combine(tempDir, "export_pdf.ps1");
             string doExport = exportPdf ? "$true" : "$false";
             File.WriteAllText(psExport, $$"""
                 $ErrorActionPreference = 'Stop'
                 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-                $docx = '{{EscapePs(fullDocx)}}'
+                $docx = '{{EscapePs(verifyDocx)}}'
                 $pdf = '{{EscapePs(fullPdf)}}'
                 $verifyFile = '{{EscapePs(verifyFile)}}'
                 $doExport = {{doExport}}
@@ -90,7 +121,10 @@ public static class WordComSync
                     $word = New-Object -ComObject Word.Application
                     $word.Visible = $false
                     $word.DisplayAlerts = 0
-                    $doc = $word.Documents.Open($docx, $false, $true)
+                    try { $word.Options.AllowReadingMode = $false } catch {}
+                    try { $word.Options.Pagination = $true } catch {}
+                    $doc = $word.Documents.Open($docx, $false, $false)
+                    try { $doc.ActiveWindow.View.Type = 3 } catch {} # wdPrintView
                     $doc.Repaginate()
                     $total = [int]$doc.ComputeStatistics(2)
                     $mismatches = 0
@@ -150,7 +184,7 @@ public static class WordComSync
             if (!joined.Contains("PAGEREF _TocStp_", StringComparison.Ordinal))
                 continue;
 
-            var match = System.Text.RegularExpressions.Regex.Match(joined, @"PAGEREF\s+(_TocStp_\d{2,3})");
+            var match = Regex.Match(joined, @"PAGEREF\s+(_TocStp_\d{2,3})");
             if (!match.Success || !pageMap.TryGetValue(match.Groups[1].Value, out string? pageStr))
                 continue;
 

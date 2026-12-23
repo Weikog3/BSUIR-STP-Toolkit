@@ -389,7 +389,7 @@ internal static class Program
     {
         var doc = ReadXml(zip, "word/document.xml");
         var body = doc.Root!.Element(W + "body") ?? throw new InvalidOperationException("В документе отсутствует w:body");
-        var srcElements = body.Elements().Where(e => e.Name != W + "sectPr").ToList();
+        var srcElements = ExpandSoftLineBreaks(body.Elements().Where(e => e.Name != W + "sectPr").ToList());
 
         // Build heading style map from styles.xml
         var headingStyleLevels = ReadHeadingStyleLevels(zip);
@@ -446,7 +446,7 @@ internal static class Program
         bool afterTable = false;
         int imgCount = 0;
         int tblCount = 0;
-        int bmCounter = 100;
+        int bmCounter = 50000;
         int tocCounter = 0;
 
         for (int i = mainStart; i < srcElements.Count; i++)
@@ -490,8 +490,8 @@ internal static class Program
                 continue;
             }
 
-            // Appendix heading: ПРИЛОЖЕНИЕ А [(обязательное)] [Название]
-            var appMatch = Regex.Match(text, @"^ПРИЛОЖЕНИЕ\s+([А-ЯЁA-Z])(?:\s*(\([^)]+\)))?(?:\s+(.*))?$", RegexOptions.IgnoreCase);
+            // Appendix heading: ПРИЛОЖЕНИЕ А [(обязательное)] [Название] (also works if typed without spaces)
+            var appMatch = Regex.Match(text, @"^ПРИЛОЖЕНИЕ\s+([А-ЯЁA-Z])(?:\s*(\([^)]+\)))?\s*(.*)$", RegexOptions.IgnoreCase);
             if (appMatch.Success && !text.Contains("представлен", StringComparison.OrdinalIgnoreCase) && text.Length <= 140)
             {
                 inAppendix = true;
@@ -577,7 +577,7 @@ internal static class Program
             if (inBib)
             {
                 string bibText = NormalizeDashes(text);
-                bibText = Regex.Replace(bibText, @"https?://\S+", u => u.Value.Replace("/", "/\u200B"));
+                bibText = Regex.Replace(bibText, @"https?://\S+", u => AddUrlBreakHints(u.Value));
                 rawFormatted.Add((MakeP(bibText, jc: "both", firstLine: FirstLineIndent), "bib", 0, null));
                 continue;
             }
@@ -1253,6 +1253,96 @@ internal static class Program
 
     private static bool HasDrawing(XElement el) =>
         el.Descendants(WP + "inline").Any() || el.Descendants(WP + "anchor").Any();
+
+    private static List<XElement> ExpandSoftLineBreaks(List<XElement> elements)
+    {
+        var result = new List<XElement>(elements.Count);
+        foreach (var el in elements)
+        {
+            if (el.Name != W + "p" || HasDrawing(el) || el.Descendants(W + "fldChar").Any())
+            {
+                result.Add(el);
+                continue;
+            }
+
+            bool hasSoftBr = el.Descendants(W + "br").Any(br =>
+            {
+                string? t = (string?)br.Attribute(W + "type");
+                return string.IsNullOrEmpty(t) || t.Equals("textWrapping", StringComparison.OrdinalIgnoreCase);
+            });
+
+            if (!hasSoftBr)
+            {
+                result.Add(el);
+                continue;
+            }
+
+            var pPr = el.Element(W + "pPr");
+            var current = new XElement(W + "p");
+            if (pPr != null) current.Add(new XElement(pPr));
+
+            foreach (var child in el.Elements())
+            {
+                if (child.Name == W + "pPr") continue;
+                if (child.Name != W + "r")
+                {
+                    current.Add(new XElement(child));
+                    continue;
+                }
+
+                var rPr = child.Element(W + "rPr");
+                XElement? runBuf = null;
+                void FlushRun()
+                {
+                    if (runBuf != null)
+                    {
+                        current.Add(runBuf);
+                        runBuf = null;
+                    }
+                }
+
+                foreach (var rChild in child.Elements())
+                {
+                    if (rChild.Name == W + "rPr") continue;
+                    if (rChild.Name == W + "br")
+                    {
+                        string? brType = (string?)rChild.Attribute(W + "type");
+                        if (string.IsNullOrEmpty(brType) || brType.Equals("textWrapping", StringComparison.OrdinalIgnoreCase))
+                        {
+                            FlushRun();
+                            result.Add(current);
+                            current = new XElement(W + "p");
+                            if (pPr != null) current.Add(new XElement(pPr));
+                            continue;
+                        }
+                    }
+
+                    if (runBuf == null)
+                    {
+                        runBuf = new XElement(W + "r");
+                        if (rPr != null) runBuf.Add(new XElement(rPr));
+                    }
+                    runBuf.Add(new XElement(rChild));
+                }
+                FlushRun();
+            }
+
+            result.Add(current);
+        }
+        return result;
+    }
+
+    private static string AddUrlBreakHints(string url)
+    {
+        // Keep trailing punctuation (.,;) intact so break hint is never inserted right before the final dot
+        int coreEnd = url.Length;
+        while (coreEnd > 0 && url[coreEnd - 1] is '.' or ',' or ';' or ')')
+            coreEnd--;
+        string core = url[..coreEnd];
+        string tail = url[coreEnd..];
+        core = core.Replace("/", "/\u200B").Replace(".", ".\u200B");
+        return core + tail;
+    }
 
     private static string NormalizeDashes(string s)
     {
