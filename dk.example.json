@@ -1,0 +1,43 @@
+{
+  "sheets": [
+    {
+      "title": "Доменная модель и сервисы",
+      "types": [
+        {
+          "name": "IEntity",
+          "stereotype": "<<interface>>",
+          "attributes": ["+ id : int"],
+          "methods": []
+        },
+        {
+          "name": "Book",
+          "attributes": ["+ id : int", "+ title : string", "+ author : string", "+ available : bool"],
+          "methods": ["+ mark_issued() : void"]
+        },
+        {
+          "name": "Reader",
+          "attributes": ["+ id : int", "+ full_name : string", "+ phone : string"],
+          "methods": []
+        },
+        {
+          "name": "Loan",
+          "attributes": ["+ id : int", "+ book_id : int", "+ reader_id : int", "+ due_date : date"],
+          "methods": ["+ is_overdue() : bool"]
+        },
+        {
+          "name": "LibraryService",
+          "stereotype": "<<utility>>",
+          "attributes": ["- repo : Repository"],
+          "methods": ["+ issue_book(book_id, reader_id) : Loan", "+ return_book(loan_id) : void"]
+        }
+      ],
+      "relations": [
+        { "from": "Book", "to": "IEntity", "type": "realize" },
+        { "from": "Reader", "to": "IEntity", "type": "realize" },
+        { "from": "Loan", "to": "Book", "type": "association", "label": "1" },
+        { "from": "Loan", "to": "Reader", "type": "association", "label": "1" },
+        { "from": "LibraryService", "to": "Loan", "type": "use", "label": "<<use>>" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "systemName": "Информационная система библиотеки",
+  "leftActors": [
+    { "id": "reader", "name": "Читатель" },
+    { "id": "librarian", "name": "Библиотекарь", "inheritsFrom": "reader" }
+  ],
+  "rightActors": [
+    { "id": "notify", "name": "Сервис\nуведомлений" }
+  ],
+  "mainUseCases": [
+    { "id": "login", "text": "Войти в систему", "actors": ["reader"] },
+    { "id": "search", "text": "Найти книгу в каталоге", "actors": ["reader"] },
+    { "id": "reserve", "text": "Забронировать книгу", "actors": ["reader"] },
+    { "id": "issue", "text": "Выдать книгу читателю", "actors": ["librarian"] },
+    { "id": "return", "text": "Принять возврат книги", "actors": ["librarian"] },
+    { "id": "catalog", "text": "Вести каталог книг", "actors": ["librarian"] },
+    { "id": "report", "text": "Сформировать отчет за месяц", "actors": ["librarian"] }
+  ],
+  "helperUseCases": [
+    { "id": "check_auth", "text": "Проверить логин и хеш пароля" },
+    { "id": "filter_cat", "text": "Отфильтровать по автору и жанру" },
+    { "id": "send_mail", "text": "Отправить уведомление о брони" },
+    { "id": "check_debt", "text": "Проверить наличие задолженности" },
+    { "id": "calc_fine", "text": "Рассчитать штраф за просрочку" },
+    { "id": "validate", "text": "Проверить корректность полей" },
+    { "id": "export_csv", "text": "Экспортировать отчет в CSV" }
+  ],
+  "relations": [
+    { "from": "login", "to": "check_auth", "type": "include" },
+    { "from": "filter_cat", "to": "search", "type": "extend" },
+    { "from": "reserve", "to": "send_mail", "type": "include" },
+    { "from": "issue", "to": "check_debt", "type": "include" },
+    { "from": "calc_fine", "to": "return", "type": "extend" },
+    { "from": "catalog", "to": "validate", "type": "include" },
+    { "from": "export_csv", "to": "report", "type": "extend" }
+  ],
+  "rightActorLinks": [
+    { "actor": "notify", "useCase": "send_mail" }
+  ]
+}
